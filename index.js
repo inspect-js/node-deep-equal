@@ -210,13 +210,13 @@ function setEquiv(a, b, opts, channel) {
     while ((resultB = iB.next()) && !resultB.done) {
       // We have to check if a primitive value is already matching and only if it's not, go hunting for it.
       if (resultB.value && typeof resultB.value === 'object') {
-        if (!setHasEqualElement(set, resultB.value, opts.strict, channel)) {
+        if (!setHasEqualElement(set, resultB.value, opts, channel)) {
           return false;
         }
       } else if (
         !opts.strict
         && !$setHas(a, resultB.value)
-        && !setHasEqualElement(set, resultB.value, opts.strict, channel)
+        && !setHasEqualElement(set, resultB.value, opts, channel)
       ) {
         return false;
       }

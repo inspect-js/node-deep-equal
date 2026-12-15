@@ -286,6 +286,14 @@ test('Sets', { skip: typeof Set !== 'function' }, function (t) {
     false
   );
 
+  t.deepEqualTest(
+    new Set([[1]]),
+    new Set([['1']]),
+    'Sets with object members that are only loosely equal',
+    true,
+    false
+  );
+
   t.end();
 });
 
