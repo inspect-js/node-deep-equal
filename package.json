@@ -133,7 +133,8 @@
 		"hideCredit": true
 	},
 	"browser": {
-		"assert.js": false
+		"assert.js": false,
+		"./brands.js": "./brands.browser.js"
 	},
 	"publishConfig": {
 		"ignore": [
