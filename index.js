@@ -379,8 +379,33 @@ function dataViewBytes(view) {
   return new Uint8Array(dataViewBuffer(view), dataViewByteOffset(view), dataViewByteLength(view));
 }
 
+var maxSearchedTail = 64;
+
+// ka and kb are the same length, with no duplicates; returns whether they contain the same keys
+function sameKeys(ka, kb) {
+  var i, j, k;
+  // usually the keys are in the same order
+  for (i = 0; i < ka.length && ka[i] === kb[i]; i++) {} // eslint-disable-line no-empty
+  if (i === ka.length) { return true; }
+  // the prefixes match, so only the remaining tails need comparing
+  if (ka.length - i <= maxSearchedTail) {
+    // for short tails, searching is cheaper than copying and sorting; with no duplicates, finding every key suffices
+    for (j = i; j < ka.length; j++) {
+      for (k = i; k < kb.length && ka[j] !== kb[k]; k++) {} // eslint-disable-line no-empty
+      if (k === kb.length) { return false; }
+    }
+    return true;
+  }
+  var restA = ka.slice(i).sort();
+  var restB = kb.slice(i).sort();
+  for (j = restA.length - 1; j >= 0; j--) {
+    if (restA[j] !== restB[j]) { return false; }
+  }
+  return true;
+}
+
 function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
-  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 150], max-depth: [2, 5], max-lines: [2, 540], complexity: [2, 90], max-params: [2, 7] */
+  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 150], max-depth: [2, 5], max-lines: [2, 570], complexity: [2, 90], max-params: [2, 7] */
   var i, key;
 
   if (typeof a !== typeof b) { return false; }
@@ -497,13 +522,8 @@ function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
   // having the same number of owned properties (keys incorporates hasOwnProperty)
   if (ka.length !== kb.length) { return false; }
 
-  // the same set of keys (although not necessarily the same order),
-  ka.sort();
-  kb.sort();
-  // ~~~cheap key test
-  for (i = ka.length - 1; i >= 0; i--) {
-    if (ka[i] != kb[i]) { return false; } // eslint-disable-line eqeqeq
-  }
+  // the same set of keys (although not necessarily the same order)
+  if (!sameKeys(ka, kb)) { return false; }
 
   // equivalent values for every corresponding key, and ~~~possibly expensive deep test
   for (i = ka.length - 1; i >= 0; i--) {

@@ -1950,3 +1950,232 @@ test('cross-realm', { skip: !isNode }, function (t) {
 
   t.end();
 });
+
+test('key order and key sets', function (t) {
+  function fromKeys(keyList) {
+    var obj = {};
+    forEach(keyList, function (key) {
+      obj[key] = 'value of ' + key;
+    });
+    return obj;
+  }
+
+  t.deepEqualTest(
+    { a: 1, b: 2, c: 3 },
+    { c: 3, a: 1, b: 2 },
+    'small objects with the same keys in different insertion orders',
+    true,
+    true
+  );
+
+  var manyKeys = [];
+  for (var i = 0; i < 150; i += 1) {
+    manyKeys.push('key' + i);
+  }
+  t.deepEqualTest(
+    fromKeys(manyKeys),
+    fromKeys(manyKeys.slice().reverse()),
+    'large objects with the same keys in different insertion orders',
+    true,
+    true
+  );
+  var rotated = manyKeys.slice(75).concat(manyKeys.slice(0, 75));
+  t.deepEqualTest(
+    fromKeys(manyKeys),
+    fromKeys(rotated),
+    'large objects with the same keys, with a common prefix missing',
+    true,
+    true
+  );
+
+  forEach([0, 1, 75, 149], function (index) {
+    var otherKeys = manyKeys.slice();
+    otherKeys[index] = 'other';
+    t.deepEqualTest(
+      fromKeys(manyKeys),
+      fromKeys(otherKeys),
+      'large objects with the same key count, different key at index ' + index,
+      false,
+      false
+    );
+    t.deepEqualTest(
+      fromKeys(manyKeys),
+      fromKeys(otherKeys.slice().reverse()),
+      'large objects with the same key count, different key at index ' + index + ', reordered',
+      false,
+      false
+    );
+  });
+
+  t.deepEqualTest(
+    { x: 1, b: 2, c: 3 },
+    { a: 1, b: 2, c: 3 },
+    'same key count, different first key',
+    false,
+    false
+  );
+  t.deepEqualTest(
+    { a: 1, x: 2, c: 3 },
+    { a: 1, b: 2, c: 3 },
+    'same key count, different middle key',
+    false,
+    false
+  );
+  t.deepEqualTest(
+    { a: 1, b: 2, x: 3 },
+    { a: 1, b: 2, c: 3 },
+    'same key count, different last key',
+    false,
+    false
+  );
+  t.deepEqualTest(
+    { c: 1, a: 2, x: 3 },
+    { a: 2, b: 3, c: 1 },
+    'same key count, different key, different order',
+    false,
+    false
+  );
+
+  t.deepEqualTest(
+    { b: 1, 2: 2, a: 3, 1: 4 },
+    { 1: 4, a: 3, 2: 2, b: 1 },
+    'integer-like keys mixed with string keys',
+    true,
+    true
+  );
+  t.deepEqualTest(
+    { 1: 1, a: 2 },
+    { 2: 1, a: 2 },
+    'different integer-like keys mixed with string keys',
+    false,
+    false
+  );
+  t.deepEqualTest(
+    { '': 1, a: 2 },
+    { a: 2, '': 1 },
+    'empty-string key in different orders',
+    true,
+    true
+  );
+  t.deepEqualTest(
+    { a: undefined, b: 1 },
+    { b: 1, c: undefined },
+    'undefined-valued keys with different names',
+    false,
+    false
+  );
+
+  t.deepEqualTest(
+    { a: 1, b: 2 },
+    assign(Object.create ? Object.create({ b: 2 }) : {}, { c: 2, a: 1 }),
+    'own key vs inherited key',
+    false,
+    false
+  );
+
+  t.end();
+});
+
+test('key sets of arrays and arguments', function (t) {
+  t.deepEqualTest(
+    [1, , 3], // eslint-disable-line no-sparse-arrays
+    [1, , 3], // eslint-disable-line no-sparse-arrays
+    'sparse arrays with the same holes',
+    true,
+    true
+  );
+  t.deepEqualTest(
+    [1, , 3], // eslint-disable-line no-sparse-arrays
+    [1, undefined, 3],
+    'hole vs explicit undefined',
+    false,
+    false
+  );
+  t.deepEqualTest(
+    [, ,], // eslint-disable-line no-sparse-arrays
+    [undefined, undefined],
+    'all holes vs explicit undefineds',
+    false,
+    false
+  );
+
+  var a = [1, 2];
+  a.foo = 1;
+  a.bar = 2;
+  var b = [1, 2];
+  b.bar = 2;
+  b.foo = 1;
+  t.deepEqualTest(a, b, 'arrays with the same extra keys in different orders', true, true);
+
+  var c = [1, 2];
+  c.baz = 1;
+  c.bar = 2;
+  t.deepEqualTest(a, c, 'arrays with different extra keys', false, false);
+
+  function getArgs() {
+    return arguments;
+  }
+  t.deepEqualTest(getArgs(1, 2), getArgs(1, 2), 'arguments objects', true, true);
+  t.deepEqualTest(getArgs(1, 2), getArgs(2, 1), 'arguments objects, different values', false, false);
+
+  t.end();
+});
+
+// node's assert gives different results here depending on argument order
+test('key sets of a Proxy whose traps disagree', { skip: typeof Proxy !== 'function' || !!process.env.ASSERT }, function (t) {
+  var phantom = new Proxy({ a: 1, b: 2 }, {
+    getOwnPropertyDescriptor: function (target, key) {
+      if (key === 'c') {
+        return {
+          configurable: true,
+          enumerable: true,
+          value: 2,
+          writable: true
+        };
+      }
+      return Object.getOwnPropertyDescriptor(target, key);
+    },
+    get: function (target, key) {
+      return key === 'c' ? 2 : target[key];
+    }
+  });
+
+  t.deepEqualTest(
+    { a: 1, c: 2 },
+    phantom,
+    'a key that is only reported by `getOwnPropertyDescriptor` is not one of the keys',
+    false,
+    false
+  );
+
+  t.end();
+});
+
+test('key sets with non-enumerable properties', { skip: !Object.defineProperty }, function (t) {
+  var a = { a: 1, b: 2 };
+  Object.defineProperty(a, 'c', { enumerable: false, value: 3 });
+  t.deepEqualTest(
+    a,
+    { a: 1, b: 2 },
+    'a non-enumerable own property on one side is ignored',
+    true,
+    true
+  );
+
+  // node's assert is asymmetric here in some versions
+  t.test('enumerable vs non-enumerable own key', { skip: !!process.env.ASSERT }, function (st) {
+    var b = { c: 9, b: 2 };
+    Object.defineProperty(b, 'a', { enumerable: false, value: 1 });
+    st.deepEqualTest(
+      { c: 9, a: 1 },
+      b,
+      'an enumerable key on one side that is a non-enumerable own key on the other',
+      false,
+      false
+    );
+
+    st.end();
+  });
+
+  t.end();
+});
