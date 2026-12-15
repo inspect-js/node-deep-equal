@@ -135,7 +135,8 @@
 	},
 	"browser": {
 		"assert.js": false,
-		"./brands.js": "./brands.browser.js"
+		"./brands.js": "./brands.browser.js",
+		"./bytes.js": "./bytes.browser.js"
 	},
 	"publishConfig": {
 		"ignore": [

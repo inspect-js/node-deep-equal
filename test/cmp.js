@@ -2179,3 +2179,145 @@ test('key sets with non-enumerable properties', { skip: !Object.defineProperty }
 
   t.end();
 });
+
+test('TypedArray views', { skip: !hasTypedArrays }, function (t) {
+  var buffer = new ArrayBuffer(16);
+  var bytes = new Uint8Array(buffer);
+  for (var i = 0; i < bytes.length; i += 1) {
+    bytes[i] = i % 4;
+  }
+
+  t.deepEqualTest(
+    new Uint8Array(buffer, 0, 4),
+    new Uint8Array(buffer, 4, 4),
+    'views of the same contents at different offsets of one buffer',
+    true,
+    true
+  );
+  t.deepEqualTest(
+    new Uint8Array(buffer, 0, 4),
+    new Uint8Array(buffer, 1, 4),
+    'views of different contents at different offsets of one buffer',
+    false,
+    false
+  );
+  t.deepEqualTest(
+    new Uint8Array(buffer, 0, 4),
+    new Uint8Array([0, 1, 2, 3]),
+    'a view into a larger buffer, and an array that owns its buffer',
+    true,
+    true
+  );
+  t.deepEqualTest(
+    new global.Uint16Array(buffer, 2, 2),
+    new global.Uint16Array(buffer, 10, 2),
+    'multi-byte views at different offsets of one buffer',
+    true,
+    true
+  );
+  t.deepEqualTest(
+    new Int8Array([1, -1]),
+    new Int8Array([1, 1]),
+    'signed views with different contents',
+    false,
+    false
+  );
+
+  t.test('BigInt64Array', { skip: typeof BigInt64Array !== 'function' }, function (st) {
+    st.deepEqualTest(
+      new BigInt64Array([BigInt(1), BigInt(-1)]),
+      new BigInt64Array([BigInt(1), BigInt(-1)]),
+      'BigInt64Arrays with the same contents',
+      true,
+      true
+    );
+    st.deepEqualTest(
+      new BigInt64Array([BigInt(1), BigInt(-1)]),
+      new BigInt64Array([BigInt(1), BigInt(1)]),
+      'BigInt64Arrays with different contents',
+      false,
+      false
+    );
+
+    st.end();
+  });
+
+  t.test('long enough to compare bytes', function (st) {
+    var length = 80;
+    function filled(TA, offset) {
+      var view = new TA(length);
+      for (var j = 0; j < length; j += 1) {
+        view[j] = j + (offset || 0);
+      }
+      return view;
+    }
+    var longBuffer = new ArrayBuffer((length * 2) + 1);
+    var longBytes = new Uint8Array(longBuffer);
+    for (var k = 0; k < longBytes.length; k += 1) {
+      longBytes[k] = k % length;
+    }
+
+    st.deepEqualTest(filled(Uint8Array), filled(Uint8Array), 'equal arrays', true, true);
+    var differentLast = filled(Uint8Array);
+    differentLast[length - 1] = 0;
+    st.deepEqualTest(filled(Uint8Array), differentLast, 'arrays differing in their last element', false, false);
+    st.deepEqualTest(
+      new Uint8Array(longBuffer, 0, length),
+      new Uint8Array(longBuffer, length, length),
+      'views of the same contents at different offsets of one buffer',
+      true,
+      true
+    );
+    st.deepEqualTest(
+      new Uint8Array(longBuffer, 0, length),
+      new Uint8Array(longBuffer, 1, length),
+      'views of different contents at different offsets of one buffer',
+      false,
+      false
+    );
+    st.deepEqualTest(filled(global.Uint16Array), filled(global.Uint16Array), 'equal multi-byte arrays', true, true);
+    st.deepEqualTest(filled(Int8Array, -40), filled(Int8Array, -39), 'signed arrays with different contents', false, false);
+
+    st.deepEqualTest(filled(global.Float64Array), filled(global.Float64Array), 'equal float arrays', true, true);
+    st.deepEqualTest(filled(global.Float64Array), filled(global.Float64Array, 0.5), 'different float arrays', false, false);
+
+    st.test('with a shadowed `length`', { skip: !Object.defineProperty }, function (s2t) {
+      var shadowedA = filled(Uint8Array);
+      var shadowedB = filled(Uint8Array);
+      Object.defineProperty(shadowedA, 'length', { value: length });
+      Object.defineProperty(shadowedB, 'length', { value: length });
+      s2t.deepEqualTest(shadowedA, shadowedB, 'equal arrays', true, true);
+
+      s2t.end();
+    });
+
+    st.end();
+  });
+
+  t.test('detached buffers', { skip: typeof ArrayBuffer.prototype.transfer !== 'function' }, function (st) {
+    function detached(TA) {
+      var view = new TA(4);
+      view.buffer.transfer();
+      return view;
+    }
+
+    st.deepEqualTest(
+      detached(Uint8Array),
+      detached(Uint8Array),
+      'two arrays with detached buffers',
+      true,
+      true
+    );
+    st.deepEqualTest(
+      detached(Uint8Array),
+      new Uint8Array(0),
+      'an array with a detached buffer, and an empty array',
+      true,
+      true
+    );
+
+    st.end();
+  });
+
+  t.end();
+});

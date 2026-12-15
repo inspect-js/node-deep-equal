@@ -25,8 +25,20 @@ var whichBoxedPrimitive = brands.whichBoxedPrimitive;
 var whichCollection = brands.whichCollection;
 var whichTypedArray = brands.whichTypedArray;
 var byteLength = require('array-buffer-byte-length');
+var bytesEqual = require('./bytes');
 
 var sabByteLength = callBound('SharedArrayBuffer.prototype.byteLength', true);
+var $typedArrayLength = callBound('%TypedArray.prototype.length%', true);
+
+// below about this many elements, comparing them in a loop is faster than creating the `Buffer`s to compare natively
+var minBytesEqualLength = 64;
+
+// `-0`/`0` and `NaN`s mean that float elements can be `===` with different bytes, or the same bytes without being `===`
+var floatArrays = {
+  Float16Array: true,
+  Float32Array: true,
+  Float64Array: true
+};
 
 var $getTime = callBound('Date.prototype.getTime');
 var gPO = Object.getPrototypeOf;
@@ -405,7 +417,7 @@ function sameKeys(ka, kb) {
 }
 
 function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
-  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 150], max-depth: [2, 5], max-lines: [2, 570], complexity: [2, 90], max-params: [2, 7] */
+  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 160], max-depth: [2, 5], max-lines: [2, 580], complexity: [2, 90], max-params: [2, 7] */
   var i, key;
 
   if (typeof a !== typeof b) { return false; }
@@ -471,6 +483,20 @@ function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
     }
     if (aWhich || bWhich) { // && would work too, because both are true or both false here
       if (a.length !== b.length) { return false; }
+      /*
+       * a shadowed or [[Prototype]]-swapped `length` decides which elements are compared, so only then is the loop needed;
+       * short arrays include empty ones, and so those with a detached buffer, which `Buffer.from` throws on
+       */
+      if (
+        bytesEqual
+        && $typedArrayLength
+        && a.length >= minBytesEqualLength
+        && floatArrays[aWhich] !== true
+        && a.length === $typedArrayLength(a)
+        && b.length === $typedArrayLength(b)
+      ) {
+        return bytesEqual(a, b);
+      }
       for (i = 0; i < a.length; i++) {
         if (a[i] !== b[i]) { return false; }
       }
