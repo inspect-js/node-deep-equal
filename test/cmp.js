@@ -1751,3 +1751,202 @@ test('DataView vs non-DataView', { skip: typeof DataView !== 'function' || !hasS
 
   t.end();
 });
+
+test('fake brands via Symbol.toStringTag', { skip: !hasSymbols || !Symbol.toStringTag || !Object.defineProperty }, function (t) {
+  t.deepEqualTest(tag({}, 'Date'), new Date(0), 'object faking as a Date, and a Date', false, false);
+  t.deepEqualTest(tag({}, 'Date'), {}, 'object faking as a Date, and an object', false, false);
+  t.deepEqualTest(tag({}, 'Date'), tag({}, 'Date'), 'two objects faking as a Date', true, true);
+
+  t.deepEqualTest(tag({ 0: 1 }, 'Array'), [1], 'object faking as an Array, and an array', false, false);
+  t.deepEqualTest(tag({ 0: 1 }, 'Array'), tag({ 0: 1 }, 'Array'), 'two objects faking as an Array', true, true);
+
+  // node's assert does not compare arguments-ness when the tags match
+  t.test('object faking as an arguments object', { skip: !!process.env.ASSERT }, function (st) {
+    st.deepEqualTest(
+      tag({ 0: 1 }, 'Arguments'),
+      (function () { return arguments; }(1)),
+      'object faking as an arguments object, and an arguments object',
+      false,
+      false
+    );
+    st.end();
+  });
+  t.deepEqualTest(tag({ 0: 1 }, 'Arguments'), tag({ 0: 1 }, 'Arguments'), 'two objects faking as an arguments object', true, true);
+
+  t.deepEqualTest(tag({ 0: 'a' }, 'String'), Object('a'), 'object faking as a boxed string, and a boxed string', false, false);
+  t.deepEqualTest(tag({ 0: 'a' }, 'String'), tag({ 0: 'a' }, 'String'), 'two objects faking as a boxed string', true, true);
+  t.deepEqualTest(tag(Object('a'), 'Object'), tag(Object('b'), 'Object'), 'two different boxed strings faking as objects', false, false);
+  t.deepEqualTest(tag(Object('a'), 'Object'), tag({ 0: 'a' }, 'Object'), 'boxed string faking as an object, and an object', false, false);
+
+  t.deepEqualTest(tag(new Date(0), 'Object'), tag(new Date(1), 'Object'), 'two different Dates faking as objects', false, false);
+  t.deepEqualTest(tag(new Date(0), 'Object'), tag(new Date(0), 'Object'), 'two same Dates faking as objects', true, true);
+  // node's assert is asymmetric here
+  t.test('Date faking as an object', { skip: !!process.env.ASSERT }, function (st) {
+    st.deepEqualTest(tag(new Date(0), 'Object'), {}, 'Date faking as an object, and an object', false, false);
+    st.end();
+  });
+
+  t.deepEqualTest(tag(/a/, 'Object'), tag(/b/, 'Object'), 'two different regexes faking as objects', false, false);
+
+  t.test('collections', { skip: typeof Map !== 'function' || typeof Set !== 'function' }, function (st) {
+    st.deepEqualTest(tag({}, 'Map'), new Map(), 'object faking as a Map, and a Map', false, false);
+    st.deepEqualTest(tag({}, 'Map'), tag({}, 'Map'), 'two objects faking as a Map', true, true);
+    st.deepEqualTest(tag(new Set(), 'Map'), new Map(), 'Set faking as a Map, and a Map', false, false);
+    st.deepEqualTest(tag(new Set([1]), 'Map'), tag(new Set([2]), 'Map'), 'two different Sets faking as a Map', false, false);
+    st.deepEqualTest(tag(new Map([[1, 2]]), 'Object'), tag(new Map([[1, 3]]), 'Object'), 'two different Maps faking as objects', false, false);
+
+    st.end();
+  });
+
+  t.test('typed arrays', { skip: !hasTypedArrays }, function (st) {
+    st.deepEqualTest(tag({ 0: 1 }, 'Uint8Array'), new Uint8Array([1]), 'object faking as a Uint8Array, and a Uint8Array', false, false);
+    st.deepEqualTest(tag({ 0: 1 }, 'Uint8Array'), tag({ 0: 1 }, 'Uint8Array'), 'two objects faking as a Uint8Array', true, true);
+    st.deepEqualTest(tag(new Uint8Array([1]), 'Object'), tag(new Uint8Array([2]), 'Object'), 'two different Uint8Arrays faking as objects', false, false);
+
+    st.end();
+  });
+
+  t.end();
+});
+
+test('builtins with an Object.prototype [[Prototype]]', { skip: !hasProto }, function (t) {
+  function swap(obj) {
+    var o = obj;
+    o.__proto__ = Object.prototype; // eslint-disable-line no-proto
+    return o;
+  }
+
+  var makers = [
+    ['Map', typeof Map === 'function' && function () { return new Map(); }],
+    ['Set', typeof Set === 'function' && function () { return new Set(); }],
+    ['WeakMap', typeof WeakMap === 'function' && function () { return new WeakMap(); }],
+    ['WeakSet', typeof WeakSet === 'function' && function () { return new WeakSet(); }],
+    ['ArrayBuffer', typeof ArrayBuffer === 'function' && function () { return new ArrayBuffer(2); }],
+    ['SharedArrayBuffer', typeof SharedArrayBuffer === 'function' && function () { return new SharedArrayBuffer(2); }],
+    ['DataView', typeof DataView === 'function' && function () { return new DataView(new ArrayBuffer(2)); }],
+    ['Uint8Array', hasTypedArrays && function () { return new Uint8Array([1, 2]); }],
+    ['boxed BigInt', typeof BigInt === 'function' && function () { return Object(BigInt(1)); }],
+    ['boxed Number', function () { return Object(1); }],
+    ['boxed String', function () { return Object('a'); }],
+    ['Date', function () { return new Date(0); }],
+    ['RegExp', function () { return /a/; }],
+    ['Error', function () { return new Error('a'); }]
+  ];
+
+  var nodeChecksBrand = {
+    Uint8Array: true,
+    'boxed Number': true,
+    'boxed String': true,
+    Date: true,
+    RegExp: true,
+    Error: true
+  };
+
+  forEach(makers, function (pair) {
+    var name = pair[0];
+    var make = pair[1];
+    t.test(name, { skip: !make }, function (st) {
+      // node's assert only checks some brands when the tags differ
+      st.test('and an object', { skip: !!process.env.ASSERT && !nodeChecksBrand[name] }, function (s2t) {
+        s2t.deepEqualTest(swap(make()), {}, name + ' with Object.prototype as [[Prototype]], and an object', false, false);
+        s2t.end();
+      });
+
+      if (name === 'Map' || name === 'Set') {
+        st.test('two of them', { skip: !!process.env.ASSERT }, function (s2t) {
+          // pins current behavior: iteration in `es-get-iterator` throws, since the [[Prototype]] lacks the iteration methods
+          s2t['throws'](
+            function () { require('../')(swap(make()), swap(make())); }, // eslint-disable-line global-require
+            TypeError,
+            'two ' + name + 's with Object.prototype as [[Prototype]] throw'
+          );
+          s2t.end();
+        });
+      } else {
+        st.deepEqualTest(swap(make()), swap(make()), 'two ' + name + 's with Object.prototype as [[Prototype]]', true, true);
+      }
+
+      st.end();
+    });
+  });
+
+  t.end();
+});
+
+test('Object.create(Error.prototype)', { skip: !Object.create }, function (t) {
+  t.deepEqualTest(Object.create(Error.prototype), Object.create(Error.prototype), 'two objects inheriting from Error.prototype', true, true);
+  // node's assert does not check the [[Prototype]] in loose mode
+  t.test('and an object', { skip: !!process.env.ASSERT }, function (st) {
+    st.deepEqualTest(Object.create(Error.prototype), {}, 'object inheriting from Error.prototype, and an object', false, false);
+    st.end();
+  });
+  t.deepEqualTest(Object.create(Error.prototype), new Error(), 'object inheriting from Error.prototype, and an Error', false, false);
+
+  t.end();
+});
+
+test('arrays: proxies, extra keys, and arguments', function (t) {
+  t.test('Proxy of an array', { skip: typeof Proxy !== 'function' }, function (st) {
+    st.deepEqualTest(new Proxy([1, 2], {}), [1, 2], 'Proxy of an array, and an array', true, true);
+    st.deepEqualTest(new Proxy([1, 2], {}), [1, 3], 'Proxy of an array, and a different array', false, false);
+    st.deepEqualTest(new Proxy([1], {}), { 0: 1 }, 'Proxy of an array, and an object', false, false);
+
+    st.end();
+  });
+
+  var a = [1, 2];
+  a.foo = 'bar';
+  var b = [1, 2];
+  b.foo = 'bar';
+  t.deepEqualTest(a, b, 'arrays with the same extra non-index key', true, true);
+  t.deepEqualTest(a, [1, 2], 'array with an extra non-index key, and an array', false, false);
+  var c = [1, 2];
+  c.foo = 'baz';
+  t.deepEqualTest(a, c, 'arrays with the same extra non-index key with different values', false, false);
+
+  t.deepEqualTest((function () { return arguments; }(1, 2)), [1, 2], 'arguments object, and an array', false, false);
+
+  t.end();
+});
+
+test('functions and objects', function (t) {
+  function f() {}
+  function g() {}
+  g.a = 1;
+
+  t.deepEqualTest(f, function () {}, 'two different functions', false, false, true);
+  t.deepEqualTest(g, { a: 1 }, 'function with a property, and an object with the same property', false, false, true);
+  t.deepEqualTest({ a: f }, { a: f }, 'objects with the same function', true, true);
+  t.deepEqualTest(f, Object(1), 'function and a boxed number', false, false, true);
+  t.deepEqualTest(f, [], 'function and an array', false, false, true);
+
+  t.end();
+});
+
+test('cross-realm', { skip: !isNode }, function (t) {
+  var vm = require('vm'); // eslint-disable-line global-require
+  function run(code) { return vm.runInNewContext(code); }
+
+  t.deepEqualTest(run('new Date(0)'), new Date(0), 'cross-realm Dates', true, false);
+  t.deepEqualTest(run('new Date(0)'), new Date(1), 'different cross-realm Dates', false, false);
+  t.deepEqualTest(run('Object("a")'), Object('a'), 'cross-realm boxed strings', true, false);
+  t.deepEqualTest(run('Object("a")'), Object('b'), 'different cross-realm boxed strings', false, false);
+  t.deepEqualTest(run('Object(1)'), Object(1), 'cross-realm boxed numbers', true, false);
+  t.deepEqualTest(run('({ a: 1 })'), { a: 1 }, 'cross-realm objects', true, false);
+  t.deepEqualTest(run('[1]'), [1], 'cross-realm arrays', true, false);
+  t.deepEqualTest(run('/a/g'), /a/g, 'cross-realm regexes', true, false);
+
+  t.test('Maps', { skip: typeof Map !== 'function' || run('typeof Map') !== 'function' }, function (st) {
+    st.deepEqualTest(run('new Map([[1, 2]])'), new Map([[1, 2]]), 'cross-realm Maps', true, false);
+    st.deepEqualTest(run('new Map([[1, 2]])'), new Map([[1, 3]]), 'different cross-realm Maps', false, false);
+    st.end();
+  });
+
+  t.test('typed arrays', { skip: !hasTypedArrays || run('typeof Uint8Array') !== 'function' }, function (st) {
+    st.deepEqualTest(run('new Uint8Array([1, 2])'), new Uint8Array([1, 2]), 'cross-realm Uint8Arrays', true, false);
+    st.deepEqualTest(run('new Uint8Array([1, 2])'), new Uint8Array([1, 3]), 'different cross-realm Uint8Arrays', false, false);
+    st.end();
+  });
+
+  t.end();
+});

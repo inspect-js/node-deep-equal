@@ -9,6 +9,7 @@ var flags = require('regexp.prototype.flags');
 var GetIntrinsic = require('get-intrinsic');
 var getIterator = require('es-get-iterator');
 var getSideChannel = require('side-channel');
+var hasToStringTag = require('has-tostringtag/shams')();
 var is = require('object-is');
 var brands = require('./brands');
 var isArguments = brands.isArguments;
@@ -39,6 +40,64 @@ var $setAdd = callBound('Set.prototype.add', true);
 var $setDelete = callBound('Set.prototype.delete', true);
 var $setHas = callBound('Set.prototype.has', true);
 var $setSize = callBound('Set.prototype.size', true);
+
+// absent in node < 0.12, which has typed arrays; never throws, and sees through cross-realm and [[Prototype]]-swapped views
+var $isView = GetIntrinsic('%ArrayBuffer.isView%', true);
+
+var $toStringTag = hasToStringTag && Symbol.toStringTag;
+
+// in ES3 engines, `is-arguments` falls back to a duck-typing check that any object can pass
+var supportsStandardArguments = $objToString((function () { return arguments; }())) === '[object Arguments]';
+
+/*
+ * When an object has no string Symbol.toStringTag, Object.prototype.toString reports its builtinTag
+ * (ES2015+ Object.prototype.toString; [[Class]] in ES5), which proves the presence or absence of these internal slots.
+ * Objects with one of these tags can not have the internal slots of any other brand checked in `objEquiv`.
+ */
+var builtinTags = {
+  '[object Arguments]': true,
+  '[object Array]': true,
+  '[object Boolean]': true,
+  '[object Date]': true,
+  '[object Error]': true,
+  '[object Number]': true,
+  '[object RegExp]': true,
+  '[object String]': true
+};
+
+var boxedTags = {
+  '[object BigInt]': true,
+  '[object Boolean]': true,
+  '[object Number]': true,
+  '[object String]': true,
+  '[object Symbol]': true
+};
+
+var collectionTags = {
+  '[object Map]': true,
+  '[object Set]': true,
+  '[object WeakMap]': true,
+  '[object WeakSet]': true
+};
+
+function isTagged(obj) {
+  return !!$toStringTag && typeof obj[$toStringTag] === 'string';
+}
+
+// equivalent to `whichBoxedPrimitive`, for a non-null object, but avoids its throwing brand checks when the tag rules them out
+function whichBoxed(obj, tag, tagged) {
+  if (tagged || boxedTags[tag]) {
+    return whichBoxedPrimitive(obj);
+  }
+  /*
+   * an untagged String, Number, or Boolean object has that builtinTag, and `is-symbol` requires `[object Symbol]`,
+   * but a BigInt object, like an ordinary object, has the builtinTag `[object Object]`
+   */
+  if (tag === '[object Object]' && whichBoxedPrimitive(obj) === 'BigInt') {
+    return 'BigInt';
+  }
+  return void undefined;
+}
 
 // taken from https://github.com/browserify/commonjs-assert/blob/bba838e9ba9e28edf3127ce6974624208502f6bc/internal/util/comparisons.js#L401-L414
 function setHasEqualElement(set, val1, opts, channel) {
@@ -123,25 +182,54 @@ function mapHasEqualEntry(set, map, key1, item1, opts, channel) {
   return false;
 }
 
+function isPrimitive(x) {
+  return x == null || (typeof x !== 'object' && typeof x !== 'function');
+}
+
 function internalDeepEqual(actual, expected, options, channel) {
   var opts = options || {};
 
   // 7.1. All identical values are equivalent, as determined by ===.
-  if (opts.strict ? is(actual, expected) : actual === expected) {
-    return true;
+  if (actual === expected) {
+    return !opts.strict || actual !== 0 || 1 / actual === 1 / expected;
   }
 
-  var actualBoxed = whichBoxedPrimitive(actual);
-  var expectedBoxed = whichBoxedPrimitive(expected);
-  if (actualBoxed !== expectedBoxed) {
-    return false;
+  var actualIsPrimitive = isPrimitive(actual);
+  var expectedIsPrimitive = isPrimitive(expected);
+  if (actualIsPrimitive || expectedIsPrimitive) {
+    // a primitive is never equivalent to an object, including a boxed primitive
+    return actualIsPrimitive && expectedIsPrimitive && (opts.strict ? is(actual, expected) : actual == expected); // eslint-disable-line eqeqeq
   }
-  // two boxed primitives of the same kind are equal only if the primitives they wrap are the same
-  if (actualBoxed && !is(unboxPrimitive(actual), unboxPrimitive(expected))) { return false; }
 
-  // 7.3. Other pairs that do not both pass typeof value == 'object', equivalence is determined by ==.
-  if (!actual || !expected || (typeof actual !== 'object' && typeof expected !== 'object')) {
-    return opts.strict ? is(actual, expected) : actual == expected; // eslint-disable-line eqeqeq
+  var actualTag;
+  var expectedTag;
+  var untagged;
+  var actualBoxed;
+  var expectedBoxed;
+  if (typeof actual === 'function' || typeof expected === 'function') {
+    actualBoxed = whichBoxedPrimitive(actual);
+    expectedBoxed = whichBoxedPrimitive(expected);
+    if (actualBoxed !== expectedBoxed) {
+      return false;
+    }
+    // 7.3. Other pairs that do not both pass typeof value == 'object', equivalence is determined by ==.
+    if (typeof actual !== 'object' && typeof expected !== 'object') {
+      return opts.strict ? is(actual, expected) : actual == expected; // eslint-disable-line eqeqeq
+    }
+  } else {
+    actualTag = $objToString(actual);
+    var actualTagged = isTagged(actual);
+    expectedTag = $objToString(expected);
+    var expectedTagged = isTagged(expected);
+    untagged = !actualTagged && !expectedTagged;
+
+    actualBoxed = whichBoxed(actual, actualTag, actualTagged);
+    expectedBoxed = whichBoxed(expected, expectedTag, expectedTagged);
+    if (actualBoxed !== expectedBoxed) {
+      return false;
+    }
+    // two boxed primitives of the same kind are equal only if the primitives they wrap are the same
+    if (actualBoxed && !is(unboxPrimitive(actual), unboxPrimitive(expected))) { return false; }
   }
 
   /*
@@ -168,7 +256,7 @@ function internalDeepEqual(actual, expected, options, channel) {
   if (!hasExpected) { channel.set(expected, sentinel); }
 
   // eslint-disable-next-line no-use-before-define
-  var result = objEquiv(actual, expected, opts, channel);
+  var result = objEquiv(actual, expected, opts, channel, actualTag, expectedTag, untagged);
 
   // only track the current path, so a failed trial comparison (eg, while searching a Set) can't leave a stale match behind
   if (!hasActual) { channel['delete'](actual); }
@@ -291,16 +379,33 @@ function dataViewBytes(view) {
   return new Uint8Array(dataViewBuffer(view), dataViewByteOffset(view), dataViewByteLength(view));
 }
 
-function objEquiv(a, b, opts, channel) {
-  /* eslint max-statements: [2, 105], max-lines-per-function: [2, 120], max-depth: [2, 5], max-lines: [2, 420] */
+function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
+  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 150], max-depth: [2, 5], max-lines: [2, 540], complexity: [2, 90], max-params: [2, 7] */
   var i, key;
 
   if (typeof a !== typeof b) { return false; }
   if (a == null || b == null) { return false; }
 
-  if ($objToString(a) !== $objToString(b)) { return false; }
+  if (aTag !== bTag) { return false; }
 
-  if (isArguments(a) !== isArguments(b)) { return false; }
+  // below, each skipped brand check is one that is proven to return false for both `a` and `b`
+  var hasBuiltinSlots = untagged && builtinTags[aTag] === true;
+  var bothViews = !!$isView && $isView(a) && $isView(b);
+  var eitherMaybeView = !$isView || $isView(a) || $isView(b);
+
+  var aCollection;
+  var bCollection;
+  var collectionsKnown = false;
+  if (collectionTags[aTag] === true) {
+    aCollection = whichCollection(a);
+    bCollection = whichCollection(b);
+    collectionsKnown = true;
+  }
+  var bothSameCollection = collectionsKnown && !!aCollection && aCollection === bCollection;
+
+  if (!supportsStandardArguments || !untagged || aTag === '[object Arguments]') {
+    if (isArguments(a) !== isArguments(b)) { return false; }
+  }
 
   var aIsArray = isArray(a);
   var bIsArray = isArray(b);
@@ -314,32 +419,38 @@ function objEquiv(a, b, opts, channel) {
     if (a.name !== b.name || a.message !== b.message) { return false; }
   }
 
-  var aIsRegex = isRegex(a);
-  var bIsRegex = isRegex(b);
-  if (aIsRegex !== bIsRegex) { return false; }
-  if ((aIsRegex || bIsRegex) && (a.source !== b.source || flags(a) !== flags(b))) {
-    return false;
+  if (!untagged || aTag === '[object RegExp]') {
+    var aIsRegex = isRegex(a);
+    var bIsRegex = isRegex(b);
+    if (aIsRegex !== bIsRegex) { return false; }
+    if ((aIsRegex || bIsRegex) && (a.source !== b.source || flags(a) !== flags(b))) {
+      return false;
+    }
   }
 
-  var aIsDate = isDate(a);
-  var bIsDate = isDate(b);
-  if (aIsDate !== bIsDate) { return false; }
-  if (aIsDate || bIsDate) { // && would work too, because both are true or both false here
-    if ($getTime(a) !== $getTime(b)) { return false; }
+  if ((!untagged || aTag === '[object Date]') && !bothViews && !bothSameCollection) {
+    var aIsDate = isDate(a);
+    var bIsDate = isDate(b);
+    if (aIsDate !== bIsDate) { return false; }
+    if (aIsDate || bIsDate) { // && would work too, because both are true or both false here
+      if ($getTime(a) !== $getTime(b)) { return false; }
+    }
   }
   if (opts.strict && gPO && gPO(a) !== gPO(b)) { return false; }
 
-  var aWhich = whichTypedArray(a);
-  var bWhich = whichTypedArray(b);
-  if (aWhich !== bWhich) {
-    return false;
-  }
-  if (aWhich || bWhich) { // && would work too, because both are true or both false here
-    if (a.length !== b.length) { return false; }
-    for (i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) { return false; }
+  if (eitherMaybeView) {
+    var aWhich = whichTypedArray(a);
+    var bWhich = whichTypedArray(b);
+    if (aWhich !== bWhich) {
+      return false;
     }
-    return true;
+    if (aWhich || bWhich) { // && would work too, because both are true or both false here
+      if (a.length !== b.length) { return false; }
+      for (i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) { return false; }
+      }
+      return true;
+    }
   }
 
   var aIsBuffer = isBuffer(a);
@@ -353,27 +464,30 @@ function objEquiv(a, b, opts, channel) {
     return true;
   }
 
-  var aIsArrayBuffer = isArrayBuffer(a);
-  var bIsArrayBuffer = isArrayBuffer(b);
-  if (aIsArrayBuffer !== bIsArrayBuffer) { return false; }
-  if (aIsArrayBuffer || bIsArrayBuffer) { // && would work too, because both are true or both false here
-    if (byteLength(a) !== byteLength(b)) { return false; }
-    return typeof Uint8Array === 'function' && internalDeepEqual(new Uint8Array(a), new Uint8Array(b), opts, channel);
+  if (!hasBuiltinSlots && !bothViews && !bothSameCollection) {
+    var aIsArrayBuffer = isArrayBuffer(a);
+    var bIsArrayBuffer = isArrayBuffer(b);
+    if (aIsArrayBuffer !== bIsArrayBuffer) { return false; }
+    if (aIsArrayBuffer || bIsArrayBuffer) { // && would work too, because both are true or both false here
+      if (byteLength(a) !== byteLength(b)) { return false; }
+      return typeof Uint8Array === 'function' && internalDeepEqual(new Uint8Array(a), new Uint8Array(b), opts, channel);
+    }
+
+    var aIsSAB = isSharedArrayBuffer(a);
+    var bIsSAB = isSharedArrayBuffer(b);
+    if (aIsSAB !== bIsSAB) { return false; }
+    if (aIsSAB || bIsSAB) { // && would work too, because both are true or both false here
+      if (sabByteLength(a) !== sabByteLength(b)) { return false; }
+      return typeof Uint8Array === 'function' && internalDeepEqual(new Uint8Array(a), new Uint8Array(b), opts, channel);
+    }
   }
 
-  var aIsSAB = isSharedArrayBuffer(a);
-  var bIsSAB = isSharedArrayBuffer(b);
-  if (aIsSAB !== bIsSAB) { return false; }
-  if (aIsSAB || bIsSAB) { // && would work too, because both are true or both false here
-    if (sabByteLength(a) !== sabByteLength(b)) { return false; }
-    return typeof Uint8Array === 'function' && internalDeepEqual(new Uint8Array(a), new Uint8Array(b), opts, channel);
-  }
-
-  var aIsDataView = isDataView(a);
-  var bIsDataView = isDataView(b);
-  if (aIsDataView !== bIsDataView) { return false; }
-  if (aIsDataView || bIsDataView) { // && would work too, because both are true or both false here
-    if (!internalDeepEqual(dataViewBytes(a), dataViewBytes(b), opts, channel)) { return false; }
+  if (eitherMaybeView) {
+    var aIsDataView = isDataView(a);
+    var bIsDataView = isDataView(b);
+    if (aIsDataView !== bIsDataView) { return false; }
+    // both are true or both false here
+    if (aIsDataView && !internalDeepEqual(dataViewBytes(a), dataViewBytes(b), opts, channel)) { return false; }
   }
 
   if (typeof a !== typeof b) { return false; }
@@ -397,8 +511,10 @@ function objEquiv(a, b, opts, channel) {
     if (!internalDeepEqual(a[key], b[key], opts, channel)) { return false; }
   }
 
-  var aCollection = whichCollection(a);
-  var bCollection = whichCollection(b);
+  if (!collectionsKnown && !hasBuiltinSlots && !bothViews) {
+    aCollection = whichCollection(a);
+    bCollection = whichCollection(b);
+  }
   if (aCollection !== bCollection) {
     return false;
   }
