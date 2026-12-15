@@ -167,7 +167,13 @@ function internalDeepEqual(actual, expected, options, channel) {
   if (!hasExpected) { channel.set(expected, sentinel); }
 
   // eslint-disable-next-line no-use-before-define
-  return objEquiv(actual, expected, opts, channel);
+  var result = objEquiv(actual, expected, opts, channel);
+
+  // only track the current path, so a failed trial comparison (eg, while searching a Set) can't leave a stale match behind
+  if (!hasActual) { channel['delete'](actual); }
+  if (!hasExpected) { channel['delete'](expected); }
+
+  return result;
 }
 
 function isBuffer(x) {

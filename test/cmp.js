@@ -1218,6 +1218,63 @@ test('circular references', function (t) {
     false
   );
 
+  var f = { x: { x: {} } };
+
+  var g = {};
+  g.x = g;
+
+  t.deepEqualTest(
+    f,
+    g,
+    'a nested object and a self-referencing object',
+    false,
+    false
+  );
+
+  var h = { p: {} };
+  h.p.p = h;
+
+  var k = { p: {} };
+  k.p.p = k.p;
+
+  t.deepEqualTest(
+    h,
+    k,
+    'cycles back to different ancestors',
+    true,
+    true
+  );
+
+  t.test('failed comparisons inside Sets', { skip: typeof Set !== 'function' }, function (st) {
+    function F() {}
+    var O = {};
+
+    st.deepEqualTest(
+      new Set([[1, F], [2, F]]),
+      new Set([[2, O], [1, O]]),
+      'a failed trial match does not make a later pair of the same objects equal',
+      false,
+      false
+    );
+
+    var P1 = { v: 1 };
+    var C1 = { p: P1 };
+    P1.c = C1;
+    var Q1 = { v: 2 };
+    var C2 = { p: Q1 };
+    Q1.c = C2;
+
+    st.deepEqualTest(
+      new Set([P1, Q1, C1]),
+      new Set([Q1, C2, P1]),
+      'a nested match that depended on a failed cyclic match is not reused',
+      false,
+      false
+    );
+
+    st.end();
+  });
+
   t.end();
 });
 
