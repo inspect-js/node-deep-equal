@@ -203,6 +203,23 @@ test('brands: fallback when `util.types` is unavailable', { skip: !util || !Modu
 
   util.types = originalTypes;
 
+  var typedArrayProto = typeof Uint8Array === 'function' && Object.getPrototypeOf(Uint8Array.prototype);
+  var tagDescriptor = typedArrayProto
+    && hasSymbols
+    && Object.getOwnPropertyDescriptor(typedArrayProto, Symbol.toStringTag);
+  if (tagDescriptor) {
+    delete typedArrayProto[Symbol.toStringTag];
+    try {
+      t.equal(
+        loadFresh().whichTypedArray,
+        pkgs.whichTypedArray,
+        'whichTypedArray falls back without the TypedArray `Symbol.toStringTag` getter'
+      );
+    } finally {
+      Object.defineProperty(typedArrayProto, Symbol.toStringTag, tagDescriptor);
+    }
+  }
+
   Module._load = function (request) {
     if (request === 'util') {
       throw new Error('no util');

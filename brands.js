@@ -2,7 +2,12 @@
 
 // in node, Bun, and Deno, `util.types` brand checks are native and never throw; elsewhere, see `./brands.browser.js`
 
+var callBound = require('call-bound');
+var GetIntrinsic = require('get-intrinsic');
+
 var pkgs = require('./brands.browser');
+
+var $call = callBound('Function.prototype.call');
 
 var types;
 try {
@@ -76,9 +81,15 @@ brands.whichCollection = has('isMap') && has('isSet') && has('isWeakMap') && has
   }
   : pkgs.whichCollection;
 
-brands.whichTypedArray = has('isTypedArray')
+// for any TypedArray, including a cross-realm one, this getter returns its type's name; `which-typed-array` tries it once per type
+var $TypedArrayPrototype = GetIntrinsic('%TypedArray.prototype%', true);
+var typedArrayName = has('isTypedArray')
+  && $TypedArrayPrototype
+  && Object.getOwnPropertyDescriptor($TypedArrayPrototype, Symbol.toStringTag);
+
+brands.whichTypedArray = typedArrayName && typedArrayName.get
   ? function whichTypedArray(value) {
-    return types.isTypedArray(value) ? pkgs.whichTypedArray(value) : false;
+    return types.isTypedArray(value) ? $call(typedArrayName.get, value) : false;
   }
   : pkgs.whichTypedArray;
 
