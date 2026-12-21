@@ -2486,3 +2486,26 @@ test('Proxies of TypedArrays', { skip: typeof Proxy !== 'function' || !hasTypedA
 
   t.end();
 });
+
+test('deeply nested objects, and cycles deep within them', function (t) {
+  function chain(length, cycleTo) {
+    var nodes = [{ label: 0 }];
+    for (var i = 1; i < length; i++) {
+      nodes[i] = { label: i % 10 };
+      nodes[i - 1].next = nodes[i];
+    }
+    if (typeof cycleTo === 'number') {
+      nodes[length - 1].next = nodes[cycleTo];
+    }
+    return nodes[0];
+  }
+
+  t.deepEqualTest(chain(30), chain(30), 'equal deep chains', true, true);
+  t.deepEqualTest(chain(30), chain(31), 'deep chains of different lengths', false, false);
+  t.deepEqualTest(chain(30, 20), chain(30, 20), 'deep chains with the same deep cycle', true, true);
+  t.deepEqualTest(chain(30, 20), chain(30, 10), 'deep chains with deep cycles that unroll to the same structure', true, true);
+  t.deepEqualTest(chain(30, 20), chain(31, 20), 'deep chains where only one has cycled back by the same depth', false, false);
+  t.deepEqualTest(chain(30, 2), chain(30, 2), 'deep chains with the same shallow cycle', true, true);
+
+  t.end();
+});

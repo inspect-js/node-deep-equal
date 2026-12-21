@@ -113,9 +113,9 @@ function whichBoxed(obj, tag, tagged) {
   return void undefined;
 }
 
-function candidateMatches(map, val, item, candidate, opts, channel) {
-  return internalDeepEqual(val, candidate, opts, channel) // eslint-disable-line no-use-before-define
-    && (!map || internalDeepEqual(item, $mapGet(map, candidate), opts, channel)); // eslint-disable-line no-use-before-define
+function candidateMatches(map, val, item, candidate, opts, path) {
+  return internalDeepEqual(val, candidate, opts, path) // eslint-disable-line no-use-before-define
+    && (!map || internalDeepEqual(item, $mapGet(map, candidate), opts, path)); // eslint-disable-line no-use-before-define
 }
 
 /*
@@ -138,7 +138,7 @@ Pool.prototype.isEmpty = function hasNoCandidates() {
   return this.start > this.end;
 };
 
-Pool.prototype.take = function takeEqualCandidate(map, val, item, opts, channel) {
+Pool.prototype.take = function takeEqualCandidate(map, val, item, opts, path) {
   var values = this.values;
   var start = this.start;
   var end = this.end;
@@ -147,7 +147,7 @@ Pool.prototype.take = function takeEqualCandidate(map, val, item, opts, channel)
   }
   var from = start;
   if (this.forward) {
-    if (candidateMatches(map, val, item, values[start], opts, channel)) {
+    if (candidateMatches(map, val, item, values[start], opts, path)) {
       this.start = start + 1;
       return true;
     }
@@ -157,14 +157,14 @@ Pool.prototype.take = function takeEqualCandidate(map, val, item, opts, channel)
     this.forward = false;
     from = start + 1;
   }
-  if (candidateMatches(map, val, item, values[end], opts, channel)) {
+  if (candidateMatches(map, val, item, values[end], opts, path)) {
     this.end = end - 1;
     return true;
   }
   this.forward = true;
   // scanning from the front, and filling the gap from the front, keeps nearly-sorted orders (eg, rotated, or adjacent pairs swapped) linear
   var i = from;
-  while (i < end && !candidateMatches(map, val, item, values[i], opts, channel)) {
+  while (i < end && !candidateMatches(map, val, item, values[i], opts, path)) {
     i += 1;
   }
   if (i === end) {
@@ -194,7 +194,7 @@ function findLooseMatchingPrimitives(prim) {
 }
 
 // taken from https://github.com/browserify/commonjs-assert/blob/bba838e9ba9e28edf3127ce6974624208502f6bc/internal/util/comparisons.js#L449-L460
-function mapMightHaveLoosePrim(a, b, prim, item, opts, channel) {
+function mapMightHaveLoosePrim(a, b, prim, item, opts, path) {
   var altValue = findLooseMatchingPrimitives(prim);
   if (altValue != null) {
     return altValue;
@@ -204,12 +204,12 @@ function mapMightHaveLoosePrim(a, b, prim, item, opts, channel) {
   if (
     (typeof curB === 'undefined' && !$mapHas(b, altValue))
     // eslint-disable-next-line no-use-before-define
-    || !internalDeepEqual(item, curB, looseOpts, channel)
+    || !internalDeepEqual(item, curB, looseOpts, path)
   ) {
     return false;
   }
   // eslint-disable-next-line no-use-before-define
-  return !$mapHas(a, altValue) && internalDeepEqual(item, curB, looseOpts, channel);
+  return !$mapHas(a, altValue) && internalDeepEqual(item, curB, looseOpts, path);
 }
 
 // taken from https://github.com/browserify/commonjs-assert/blob/bba838e9ba9e28edf3127ce6974624208502f6bc/internal/util/comparisons.js#L441-L447
@@ -222,11 +222,54 @@ function setMightHaveLoosePrim(a, b, prim) {
   return $setHas(b, altValue) && !$setHas(a, altValue);
 }
 
+// most comparisons are shallow, so the first few levels of the current path are kept in an array, which is much cheaper than a `side-channel`
+var pathArrayLength = 16;
+
+function Path() {
+  this.objects = [];
+  this.channel = null;
+}
+
+Path.prototype.has = function pathHas(obj) {
+  var objects = this.objects;
+  for (var i = objects.length - 1; i >= 0; i -= 1) {
+    if (objects[i] === obj) {
+      return true;
+    }
+  }
+  return !!this.channel && this.channel.has(obj);
+};
+
+Path.prototype.push = function pathPush(actual, expected) {
+  var objects = this.objects;
+  var depth = objects.length;
+  if (depth < pathArrayLength) {
+    objects[depth] = actual;
+    objects[depth + 1] = expected;
+  } else {
+    if (!this.channel) {
+      this.channel = getSideChannel();
+    }
+    this.channel.set(actual, true);
+    this.channel.set(expected, true);
+  }
+  return depth;
+};
+
+Path.prototype.pop = function pathPop(actual, expected, depth) {
+  if (depth < pathArrayLength) {
+    this.objects.length = depth;
+  } else {
+    this.channel['delete'](actual);
+    this.channel['delete'](expected);
+  }
+};
+
 function isPrimitive(x) {
   return x == null || (typeof x !== 'object' && typeof x !== 'function');
 }
 
-function internalDeepEqual(actual, expected, options, channel) {
+function internalDeepEqual(actual, expected, options, path) {
   var opts = options || {};
 
   // 7.1. All identical values are equivalent, as determined by ===.
@@ -280,23 +323,21 @@ function internalDeepEqual(actual, expected, options, channel) {
    * corresponding key, and an identical 'prototype' property. Note: this
    * accounts for both named and indexed properties on Arrays.
    */
-  // see https://github.com/nodejs/node/commit/d3aafd02efd3a403d646a3044adcf14e63a88d32 for memos/channel inspiration
+  // see https://github.com/nodejs/node/commit/d3aafd02efd3a403d646a3044adcf14e63a88d32 for memos inspiration
 
-  var hasActual = channel.has(actual);
-  var hasExpected = channel.has(expected);
+  var hasActual = path.has(actual);
+  var hasExpected = path.has(expected);
   // like node, a pair that both recur along the current path is equal, and a pair where only one does is not
   if (hasActual || hasExpected) {
     return hasActual && hasExpected;
   }
-  channel.set(actual, true);
-  channel.set(expected, true);
+  var depth = path.push(actual, expected);
 
   // eslint-disable-next-line no-use-before-define
-  var result = objEquiv(actual, expected, opts, channel, actualTag, expectedTag, untagged);
+  var result = objEquiv(actual, expected, opts, path, actualTag, expectedTag, untagged);
 
   // only track the current path, so a failed trial comparison (eg, while searching a Set) can't leave a stale match behind
-  channel['delete'](actual);
-  channel['delete'](expected);
+  path.pop(actual, expected, depth);
 
   return result;
 }
@@ -320,7 +361,7 @@ function isBuffer(x) {
   return !!(x.constructor && x.constructor.isBuffer && x.constructor.isBuffer(x));
 }
 
-function setEquiv(a, b, opts, channel) {
+function setEquiv(a, b, opts, path) {
   if ($setSize(a) !== $setSize(b)) {
     return false;
   }
@@ -350,7 +391,7 @@ function setEquiv(a, b, opts, channel) {
         if (opts.strict && (!val || typeof val !== 'object')) {
           return false;
         }
-        if (!pool.take(null, val, null, opts, channel)) {
+        if (!pool.take(null, val, null, opts, path)) {
           return false;
         }
       }
@@ -360,7 +401,7 @@ function setEquiv(a, b, opts, channel) {
   return true;
 }
 
-function mapEquiv(a, b, opts, channel) {
+function mapEquiv(a, b, opts, path) {
   if ($mapSize(a) !== $mapSize(b)) {
     return false;
   }
@@ -381,10 +422,10 @@ function mapEquiv(a, b, opts, channel) {
       // loose equality is not transitive, so pairing a shared object key with itself could rule out the pairing node would find
       (!opts.strict && key && typeof key === 'object')
       || (typeof item2 === 'undefined' && !$mapHas(b, key))
-      || !internalDeepEqual(item1, item2, opts, channel)
+      || !internalDeepEqual(item1, item2, opts, path)
     ) {
       if (!key || typeof key !== 'object') {
-        if (opts.strict || !mapMightHaveLoosePrim(a, b, key, item1, opts, channel)) {
+        if (opts.strict || !mapMightHaveLoosePrim(a, b, key, item1, opts, path)) {
           return false;
         }
       }
@@ -401,13 +442,13 @@ function mapEquiv(a, b, opts, channel) {
       key = resultB.value[0];
       item2 = resultB.value[1];
       if (key && typeof key === 'object') {
-        if ((!paired || !$setHas(paired, key)) && !pool.take(a, key, item2, opts, channel)) {
+        if ((!paired || !$setHas(paired, key)) && !pool.take(a, key, item2, opts, path)) {
           return false;
         }
       } else if (
         !opts.strict
-        && (!$mapHas(a, key) || !internalDeepEqual($mapGet(a, key), item2, opts, channel))
-        && !pool.take(a, key, item2, assign({}, opts, { strict: false }), channel)
+        && (!$mapHas(a, key) || !internalDeepEqual($mapGet(a, key), item2, opts, path))
+        && !pool.take(a, key, item2, assign({}, opts, { strict: false }), path)
       ) {
         return false;
       }
@@ -446,8 +487,8 @@ function sameKeys(ka, kb) {
   return true;
 }
 
-function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
-  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 160], max-depth: [2, 5], max-lines: [2, 610], complexity: [2, 90], max-params: [2, 7] */
+function objEquiv(a, b, opts, path, aTag, bTag, untagged) {
+  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 160], max-depth: [2, 5], max-lines: [2, 650], complexity: [2, 90], max-params: [2, 7] */
   var i, key;
 
   if (typeof a !== typeof b) { return false; }
@@ -551,7 +592,7 @@ function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
     if (aIsArrayBuffer !== bIsArrayBuffer) { return false; }
     if (aIsArrayBuffer || bIsArrayBuffer) { // && would work too, because both are true or both false here
       if (byteLength(a) !== byteLength(b)) { return false; }
-      return typeof Uint8Array === 'function' && internalDeepEqual(new Uint8Array(a), new Uint8Array(b), opts, channel);
+      return typeof Uint8Array === 'function' && internalDeepEqual(new Uint8Array(a), new Uint8Array(b), opts, path);
     }
 
     var aIsSAB = isSharedArrayBuffer(a);
@@ -559,7 +600,7 @@ function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
     if (aIsSAB !== bIsSAB) { return false; }
     if (aIsSAB || bIsSAB) { // && would work too, because both are true or both false here
       if (sabByteLength(a) !== sabByteLength(b)) { return false; }
-      return typeof Uint8Array === 'function' && internalDeepEqual(new Uint8Array(a), new Uint8Array(b), opts, channel);
+      return typeof Uint8Array === 'function' && internalDeepEqual(new Uint8Array(a), new Uint8Array(b), opts, path);
     }
   }
 
@@ -568,7 +609,7 @@ function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
     var bIsDataView = isDataView(b);
     if (aIsDataView !== bIsDataView) { return false; }
     // both are true or both false here
-    if (aIsDataView && !internalDeepEqual(dataViewBytes(a), dataViewBytes(b), opts, channel)) { return false; }
+    if (aIsDataView && !internalDeepEqual(dataViewBytes(a), dataViewBytes(b), opts, path)) { return false; }
   }
 
   if (typeof a !== typeof b) { return false; }
@@ -584,7 +625,7 @@ function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
   // equivalent values for every corresponding key, and ~~~possibly expensive deep test
   for (i = 0; i < ka.length; i++) {
     key = ka[i];
-    if (!internalDeepEqual(a[key], b[key], opts, channel)) { return false; }
+    if (!internalDeepEqual(a[key], b[key], opts, path)) { return false; }
   }
 
   if (!collectionsKnown && !hasBuiltinSlots && !bothViews) {
@@ -595,15 +636,15 @@ function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
     return false;
   }
   if (aCollection === 'Set' || bCollection === 'Set') { // aCollection === bCollection
-    return setEquiv(a, b, opts, channel);
+    return setEquiv(a, b, opts, path);
   }
   if (aCollection === 'Map') { // aCollection === bCollection
-    return mapEquiv(a, b, opts, channel);
+    return mapEquiv(a, b, opts, path);
   }
 
   return true;
 }
 
 module.exports = function deepEqual(a, b, opts) {
-  return internalDeepEqual(a, b, opts, getSideChannel());
+  return internalDeepEqual(a, b, opts, new Path());
 };
