@@ -1245,6 +1245,26 @@ test('circular references', function (t) {
     true
   );
 
+  var selfA = {};
+  selfA.self = selfA;
+  var selfB = {};
+  selfB.self = selfB;
+
+  t.deepEqualTest(
+    { self: selfB },
+    selfA,
+    'an object containing a self-referencing object, and a self-referencing object',
+    false,
+    false
+  );
+  t.deepEqualTest(
+    { a: { self: selfB }, b: 1 },
+    { a: selfA, b: 2 },
+    'cycles of different lengths, before a differing property',
+    false,
+    false
+  );
+
   t.test('failed comparisons inside Sets', { skip: typeof Set !== 'function' }, function (st) {
     function F() {}
     var O = {};

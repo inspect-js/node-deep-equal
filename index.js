@@ -256,23 +256,19 @@ function internalDeepEqual(actual, expected, options, channel) {
 
   var hasActual = channel.has(actual);
   var hasExpected = channel.has(expected);
-  var sentinel;
-  if (hasActual && hasExpected) {
-    if (channel.get(actual) === channel.get(expected)) {
-      return true;
-    }
-  } else {
-    sentinel = {};
+  // like node, a pair that both recur along the current path is equal, and a pair where only one does is not
+  if (hasActual || hasExpected) {
+    return hasActual && hasExpected;
   }
-  if (!hasActual) { channel.set(actual, sentinel); }
-  if (!hasExpected) { channel.set(expected, sentinel); }
+  channel.set(actual, true);
+  channel.set(expected, true);
 
   // eslint-disable-next-line no-use-before-define
   var result = objEquiv(actual, expected, opts, channel, actualTag, expectedTag, untagged);
 
   // only track the current path, so a failed trial comparison (eg, while searching a Set) can't leave a stale match behind
-  if (!hasActual) { channel['delete'](actual); }
-  if (!hasExpected) { channel['delete'](expected); }
+  channel['delete'](actual);
+  channel['delete'](expected);
 
   return result;
 }
