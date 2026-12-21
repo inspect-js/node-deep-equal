@@ -2341,3 +2341,122 @@ test('TypedArray views', { skip: !hasTypedArrays }, function (t) {
 
   t.end();
 });
+
+test('Sets and Maps of objects in different orders', { skip: typeof Map !== 'function' || typeof Set !== 'function' }, function (t) {
+  function items(offset) {
+    var out = [];
+    for (var i = 0; i < 5; i++) {
+      out.push({ id: i + offset });
+    }
+    return out;
+  }
+  function entries(keyObjects) {
+    var out = [];
+    for (var i = 0; i < keyObjects.length; i++) {
+      out.push([keyObjects[i], keyObjects[i].id]);
+    }
+    return out;
+  }
+
+  t.deepEqualTest(new Set(items(0)), new Set(items(0).reverse()), 'reversed Sets', true, true);
+  t.deepEqualTest(
+    new Set(items(0)),
+    new Set([items(0)[2], items(0)[0], items(0)[4], items(0)[1], items(0)[3]]),
+    'shuffled Sets',
+    true,
+    true
+  );
+  t.deepEqualTest(new Set(items(0)), new Set(items(1).reverse()), 'reversed Sets with one differing member', false, false);
+
+  var shared = items(0);
+  t.deepEqualTest(
+    new Set(shared.concat(items(10))),
+    new Set(items(10).reverse().concat(shared.slice().reverse())),
+    'Sets sharing some members',
+    true,
+    true
+  );
+  t.deepEqualTest(
+    new Set(shared.concat({ id: 10 })),
+    new Set(shared.slice().reverse().concat({ id: 11 })),
+    'Sets sharing all but one member, which differs',
+    false,
+    false
+  );
+
+  t.deepEqualTest(new Set([{}]), new Set([1]), 'a Set with an object, and a Set with a primitive', false, false);
+
+  t.deepEqualTest(new Map(entries(items(0))), new Map(entries(items(0).reverse())), 'reversed Maps with object keys', true, true);
+  t.deepEqualTest(new Map(entries(items(0))), new Map(entries(items(1).reverse())), 'reversed Maps with one differing object key', false, false);
+
+  var key = { id: 'shared' };
+  var otherKey = { id: 'other shared' };
+  t.deepEqualTest(
+    new Map([[key, 0], [otherKey, 1]].concat(entries(items(0)))),
+    new Map(entries(items(0).reverse()).concat([[otherKey, 1], [key, 0]])),
+    'Maps sharing object keys with equal values',
+    true,
+    true
+  );
+  t.deepEqualTest(
+    new Map([[key, 0]].concat(entries(items(0)))),
+    new Map(entries(items(0).reverse()).concat([[key, 1]])),
+    'Maps sharing an object key with different values',
+    false,
+    false
+  );
+
+  var k1 = {};
+  var k2 = {};
+  t.deepEqualTest(
+    new Map([[key, 0], [k1, 1], [k2, 2]]),
+    new Map([[key, 0], [k1, 2], [k2, 1]]),
+    'Maps whose shared object keys have swapped values, among equal keys',
+    true,
+    true
+  );
+
+  var zeroKey = ['0'];
+  t.deepEqualTest(
+    new Map([[zeroKey, ''], [[''], '']]),
+    new Map([[[0], 0], [zeroKey, '']]),
+    'Maps sharing an object key, whose other keys only match loosely in a different pairing',
+    false,
+    false
+  );
+
+  t.deepEqualTest(
+    new Set(items(0)),
+    new Set(items(0).slice(1).concat(items(0)[0])),
+    'rotated Sets',
+    true,
+    true
+  );
+  t.deepEqualTest(
+    new Set(items(0)),
+    new Set([items(0)[1], items(0)[0], items(0)[3], items(0)[2], items(0)[4]]),
+    'Sets with adjacent pairs swapped',
+    true,
+    true
+  );
+
+  t.test('a member that adds to its Set while being compared', { skip: !Object.defineProperty || !!process.env.ASSERT }, function (st) {
+    var deepEqual = require('../'); // eslint-disable-line global-require
+    var b = new Set();
+    var member = {};
+    Object.defineProperty(member, 'x', {
+      enumerable: true,
+      get: function () {
+        b.add({ x: 1 });
+        return 1;
+      }
+    });
+    b.add(member);
+
+    st.equal(deepEqual(new Set([{ x: 1 }]), b, { strict: true }), false, 'the added member has no counterpart');
+
+    st.end();
+  });
+
+  t.end();
+});

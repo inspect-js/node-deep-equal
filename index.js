@@ -49,7 +49,6 @@ var $mapHas = callBound('Map.prototype.has', true);
 var $mapGet = callBound('Map.prototype.get', true);
 var $mapSize = callBound('Map.prototype.size', true);
 var $setAdd = callBound('Set.prototype.add', true);
-var $setDelete = callBound('Set.prototype.delete', true);
 var $setHas = callBound('Set.prototype.has', true);
 var $setSize = callBound('Set.prototype.size', true);
 
@@ -111,20 +110,67 @@ function whichBoxed(obj, tag, tagged) {
   return void undefined;
 }
 
-// taken from https://github.com/browserify/commonjs-assert/blob/bba838e9ba9e28edf3127ce6974624208502f6bc/internal/util/comparisons.js#L401-L414
-function setHasEqualElement(set, val1, opts, channel) {
-  var i = getIterator(set);
-  var result;
-  while ((result = i.next()) && !result.done) {
-    if (internalDeepEqual(val1, result.value, opts, channel)) { // eslint-disable-line no-use-before-define
-      // Remove the matching element to make sure we do not check that again.
-      $setDelete(set, result.value);
+function candidateMatches(map, val, item, candidate, opts, channel) {
+  return internalDeepEqual(val, candidate, opts, channel) // eslint-disable-line no-use-before-define
+    && (!map || internalDeepEqual(item, $mapGet(map, candidate), opts, channel)); // eslint-disable-line no-use-before-define
+}
+
+/*
+ * adapted from node's `setObjectEquiv` and `mapObjectEquiv`: unmatched candidates live in `values[start..end]`,
+ * and both ends are tried before searching the rest, so that collections in the same or the reverse order match in linear time.
+ */
+function Pool() {
+  this.values = [];
+  this.start = 0;
+  this.end = -1;
+  this.forward = true;
+}
+
+Pool.prototype.add = function addCandidate(value) {
+  this.end += 1;
+  this.values[this.end] = value;
+};
+
+Pool.prototype.isEmpty = function hasNoCandidates() {
+  return this.start > this.end;
+};
+
+Pool.prototype.take = function takeEqualCandidate(map, val, item, opts, channel) {
+  var values = this.values;
+  var start = this.start;
+  var end = this.end;
+  if (start > end) {
+    return false;
+  }
+  var from = start;
+  if (this.forward) {
+    if (candidateMatches(map, val, item, values[start], opts, channel)) {
+      this.start = start + 1;
       return true;
     }
+    if (start === end) {
+      return false;
+    }
+    this.forward = false;
+    from = start + 1;
   }
-
-  return false;
-}
+  if (candidateMatches(map, val, item, values[end], opts, channel)) {
+    this.end = end - 1;
+    return true;
+  }
+  this.forward = true;
+  // scanning from the front, and filling the gap from the front, keeps nearly-sorted orders (eg, rotated, or adjacent pairs swapped) linear
+  var i = from;
+  while (i < end && !candidateMatches(map, val, item, values[i], opts, channel)) {
+    i += 1;
+  }
+  if (i === end) {
+    return false;
+  }
+  values[i] = values[start];
+  this.start = start + 1;
+  return true;
+};
 
 // taken from https://github.com/browserify/commonjs-assert/blob/bba838e9ba9e28edf3127ce6974624208502f6bc/internal/util/comparisons.js#L416-L439
 function findLooseMatchingPrimitives(prim) {
@@ -171,27 +217,6 @@ function setMightHaveLoosePrim(a, b, prim) {
   }
 
   return $setHas(b, altValue) && !$setHas(a, altValue);
-}
-
-// taken from https://github.com/browserify/commonjs-assert/blob/bba838e9ba9e28edf3127ce6974624208502f6bc/internal/util/comparisons.js#L518-L533
-function mapHasEqualEntry(set, map, key1, item1, opts, channel) {
-  var i = getIterator(set);
-  var result;
-  var key2;
-  while ((result = i.next()) && !result.done) {
-    key2 = result.value;
-    if (
-      // eslint-disable-next-line no-use-before-define
-      internalDeepEqual(key1, key2, opts, channel)
-      // eslint-disable-next-line no-use-before-define
-      && internalDeepEqual(item1, $mapGet(map, key2), opts, channel)
-    ) {
-      $setDelete(set, key2);
-      return true;
-    }
-  }
-
-  return false;
 }
 
 function isPrimitive(x) {
@@ -295,36 +320,34 @@ function setEquiv(a, b, opts, channel) {
   var iB = getIterator(b);
   var resultA;
   var resultB;
-  var set;
+  var val;
+  var pool;
   while ((resultA = iA.next()) && !resultA.done) {
-    if (resultA.value && typeof resultA.value === 'object') {
-      if (!set) { set = new $Set(); }
-      $setAdd(set, resultA.value);
-    } else if (!$setHas(b, resultA.value)) {
-      if (opts.strict) { return false; }
-      if (!setMightHaveLoosePrim(a, b, resultA.value)) {
-        return false;
-      }
-      if (!set) { set = new $Set(); }
-      $setAdd(set, resultA.value);
-    }
-  }
-  if (set) {
-    while ((resultB = iB.next()) && !resultB.done) {
-      // We have to check if a primitive value is already matching and only if it's not, go hunting for it.
-      if (resultB.value && typeof resultB.value === 'object') {
-        if (!setHasEqualElement(set, resultB.value, opts, channel)) {
+    val = resultA.value;
+    // an object in both Sets is deep-equal to itself, so it never needs to be searched for
+    if (!$setHas(b, val)) {
+      if (!val || typeof val !== 'object') {
+        if (opts.strict || !setMightHaveLoosePrim(a, b, val)) {
           return false;
         }
-      } else if (
-        !opts.strict
-        && !$setHas(a, resultB.value)
-        && !setHasEqualElement(set, resultB.value, opts, channel)
-      ) {
-        return false;
+      }
+      if (!pool) { pool = new Pool(); }
+      pool.add(val);
+    }
+  }
+  if (pool) {
+    while ((resultB = iB.next()) && !resultB.done) {
+      val = resultB.value;
+      if (!$setHas(a, val)) {
+        if (opts.strict && (!val || typeof val !== 'object')) {
+          return false;
+        }
+        if (!pool.take(null, val, null, opts, channel)) {
+          return false;
+        }
       }
     }
-    return $setSize(set) === 0;
+    return pool.isEmpty();
   }
   return true;
 }
@@ -337,48 +360,51 @@ function mapEquiv(a, b, opts, channel) {
   var iB = getIterator(b);
   var resultA;
   var resultB;
-  var set;
+  var pool;
+  var paired;
   var key;
   var item1;
   var item2;
   while ((resultA = iA.next()) && !resultA.done) {
     key = resultA.value[0];
     item1 = resultA.value[1];
-    if (key && typeof key === 'object') {
-      if (!set) { set = new $Set(); }
-      $setAdd(set, key);
-    } else {
-      item2 = $mapGet(b, key);
-      if ((typeof item2 === 'undefined' && !$mapHas(b, key)) || !internalDeepEqual(item1, item2, opts, channel)) {
-        if (opts.strict) {
+    item2 = $mapGet(b, key);
+    if (
+      // loose equality is not transitive, so pairing a shared object key with itself could rule out the pairing node would find
+      (!opts.strict && key && typeof key === 'object')
+      || (typeof item2 === 'undefined' && !$mapHas(b, key))
+      || !internalDeepEqual(item1, item2, opts, channel)
+    ) {
+      if (!key || typeof key !== 'object') {
+        if (opts.strict || !mapMightHaveLoosePrim(a, b, key, item1, opts, channel)) {
           return false;
         }
-        if (!mapMightHaveLoosePrim(a, b, key, item1, opts, channel)) {
-          return false;
-        }
-        if (!set) { set = new $Set(); }
-        $setAdd(set, key);
       }
+      if (!pool) { pool = new Pool(); }
+      pool.add(key);
+    } else if (key && typeof key === 'object') {
+      if (!paired) { paired = new $Set(); }
+      $setAdd(paired, key);
     }
   }
 
-  if (set) {
+  if (pool) {
     while ((resultB = iB.next()) && !resultB.done) {
       key = resultB.value[0];
       item2 = resultB.value[1];
       if (key && typeof key === 'object') {
-        if (!mapHasEqualEntry(set, a, key, item2, opts, channel)) {
+        if ((!paired || !$setHas(paired, key)) && !pool.take(a, key, item2, opts, channel)) {
           return false;
         }
       } else if (
         !opts.strict
-        && (!a.has(key) || !internalDeepEqual($mapGet(a, key), item2, opts, channel))
-        && !mapHasEqualEntry(set, a, key, item2, assign({}, opts, { strict: false }), channel)
+        && (!$mapHas(a, key) || !internalDeepEqual($mapGet(a, key), item2, opts, channel))
+        && !pool.take(a, key, item2, assign({}, opts, { strict: false }), channel)
       ) {
         return false;
       }
     }
-    return $setSize(set) === 0;
+    return pool.isEmpty();
   }
   return true;
 }
@@ -413,7 +439,7 @@ function sameKeys(ka, kb) {
 }
 
 function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
-  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 160], max-depth: [2, 5], max-lines: [2, 580], complexity: [2, 90], max-params: [2, 7] */
+  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 160], max-depth: [2, 5], max-lines: [2, 610], complexity: [2, 90], max-params: [2, 7] */
   var i, key;
 
   if (typeof a !== typeof b) { return false; }
