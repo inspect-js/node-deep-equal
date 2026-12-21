@@ -548,7 +548,7 @@ function objEquiv(a, b, opts, channel, aTag, bTag, untagged) {
   if (!sameKeys(ka, kb)) { return false; }
 
   // equivalent values for every corresponding key, and ~~~possibly expensive deep test
-  for (i = ka.length - 1; i >= 0; i--) {
+  for (i = 0; i < ka.length; i++) {
     key = ka[i];
     if (!internalDeepEqual(a[key], b[key], opts, channel)) { return false; }
   }
