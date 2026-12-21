@@ -51,6 +51,9 @@ var $mapSize = callBound('Map.prototype.size', true);
 var $setAdd = callBound('Set.prototype.add', true);
 var $setHas = callBound('Set.prototype.has', true);
 var $setSize = callBound('Set.prototype.size', true);
+// unlike `Symbol.iterator`, these work on a Map or Set whose [[Prototype]] has been changed
+var $mapEntries = callBound('Map.prototype.entries', true);
+var $setValues = callBound('Set.prototype.values', true);
 
 // absent in node < 0.12, which has typed arrays; never throws, and sees through cross-realm and [[Prototype]]-swapped views
 var $isView = GetIntrinsic('%ArrayBuffer.isView%', true);
@@ -316,8 +319,8 @@ function setEquiv(a, b, opts, channel) {
   if ($setSize(a) !== $setSize(b)) {
     return false;
   }
-  var iA = getIterator(a);
-  var iB = getIterator(b);
+  var iA = $setValues ? $setValues(a) : getIterator(a);
+  var iB = $setValues ? $setValues(b) : getIterator(b);
   var resultA;
   var resultB;
   var val;
@@ -356,8 +359,8 @@ function mapEquiv(a, b, opts, channel) {
   if ($mapSize(a) !== $mapSize(b)) {
     return false;
   }
-  var iA = getIterator(a);
-  var iB = getIterator(b);
+  var iA = $mapEntries ? $mapEntries(a) : getIterator(a);
+  var iB = $mapEntries ? $mapEntries(b) : getIterator(b);
   var resultA;
   var resultB;
   var pool;

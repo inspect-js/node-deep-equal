@@ -1837,8 +1837,8 @@ test('builtins with an Object.prototype [[Prototype]]', { skip: !hasProto }, fun
   }
 
   var makers = [
-    ['Map', typeof Map === 'function' && function () { return new Map(); }],
-    ['Set', typeof Set === 'function' && function () { return new Set(); }],
+    ['Map', typeof Map === 'function' && function () { return new Map([[{ a: 1 }, 2]]); }],
+    ['Set', typeof Set === 'function' && function () { return new Set([{ a: 1 }]); }],
     ['WeakMap', typeof WeakMap === 'function' && function () { return new WeakMap(); }],
     ['WeakSet', typeof WeakSet === 'function' && function () { return new WeakSet(); }],
     ['ArrayBuffer', typeof ArrayBuffer === 'function' && function () { return new ArrayBuffer(2); }],
@@ -1872,19 +1872,7 @@ test('builtins with an Object.prototype [[Prototype]]', { skip: !hasProto }, fun
         s2t.end();
       });
 
-      if (name === 'Map' || name === 'Set') {
-        st.test('two of them', { skip: !!process.env.ASSERT }, function (s2t) {
-          // pins current behavior: iteration in `es-get-iterator` throws, since the [[Prototype]] lacks the iteration methods
-          s2t['throws'](
-            function () { require('../')(swap(make()), swap(make())); }, // eslint-disable-line global-require
-            TypeError,
-            'two ' + name + 's with Object.prototype as [[Prototype]] throw'
-          );
-          s2t.end();
-        });
-      } else {
-        st.deepEqualTest(swap(make()), swap(make()), 'two ' + name + 's with Object.prototype as [[Prototype]]', true, true);
-      }
+      st.deepEqualTest(swap(make()), swap(make()), 'two ' + name + 's with Object.prototype as [[Prototype]]', true, true);
 
       st.end();
     });
