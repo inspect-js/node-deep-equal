@@ -302,7 +302,12 @@ function internalDeepEqual(actual, expected, options, channel) {
 }
 
 function isBuffer(x) {
-  if (!x || typeof x !== 'object' || typeof x.length !== 'number') {
+  try {
+    if (!x || typeof x !== 'object' || typeof x.length !== 'number') {
+      return false;
+    }
+  } catch (e) {
+    // a Proxy for a TypedArray, including a Buffer, throws on `length`
     return false;
   }
   if (typeof x.copy !== 'function' || typeof x.slice !== 'function') {

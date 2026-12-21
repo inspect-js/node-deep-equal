@@ -2448,3 +2448,41 @@ test('Sets and Maps of objects in different orders', { skip: typeof Map !== 'fun
 
   t.end();
 });
+
+test('Proxies of TypedArrays', { skip: typeof Proxy !== 'function' || !hasTypedArrays }, function (t) {
+  t.deepEqualTest(
+    new Proxy(new Uint8Array([1, 2]), {}),
+    new Proxy(new Uint8Array([1, 2]), {}),
+    'two Proxies of equal TypedArrays',
+    true,
+    true
+  );
+  t.deepEqualTest(
+    new Proxy(new Uint8Array([1, 2]), {}),
+    new Proxy(new Uint8Array([1, 3]), {}),
+    'two Proxies of different TypedArrays',
+    false,
+    false
+  );
+  t.deepEqualTest(
+    new Proxy(new Uint8Array([1, 2]), {}),
+    new Uint8Array([1, 2]),
+    'a Proxy of a TypedArray, and an equal TypedArray',
+    false,
+    false
+  );
+
+  t.test('of Buffers', { skip: typeof Buffer !== 'function' || typeof Buffer.from !== 'function' || Buffer.from === Uint8Array.from }, function (st) {
+    st.deepEqualTest(
+      new Proxy(Buffer.from([1, 2]), {}),
+      new Proxy(Buffer.from([1, 2]), {}),
+      'two Proxies of equal Buffers',
+      true,
+      true
+    );
+
+    st.end();
+  });
+
+  t.end();
+});
