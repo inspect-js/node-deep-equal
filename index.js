@@ -591,6 +591,8 @@ function objEquiv(a, b, opts, path, aTag, bTag, untagged) {
   var aIsArray = isArray(a);
   var bIsArray = isArray(b);
   if (aIsArray !== bIsArray) { return false; }
+  // `length` is not an enumerable own key, so without this, arrays differing only in trailing holes would be equal
+  if (aIsArray && a.length !== b.length) { return false; }
 
   // TODO: replace when a cross-realm brand check is available
   var aIsError = a instanceof Error;

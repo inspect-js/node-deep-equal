@@ -2106,6 +2106,15 @@ test('key sets of arrays and arguments', function (t) {
     false,
     false
   );
+  t.deepEqualTest(
+    [1, ,], // eslint-disable-line no-sparse-arrays
+    [1],
+    'arrays differing only in a trailing hole',
+    false,
+    false
+  );
+  t.deepEqualTest([], new Array(2), 'an empty array and an array of only holes', false, false);
+  t.deepEqualTest({ a: [1, ,] }, { a: [1] }, 'nested arrays differing only in a trailing hole', false, false); // eslint-disable-line no-sparse-arrays
 
   var a = [1, 2];
   a.foo = 1;
