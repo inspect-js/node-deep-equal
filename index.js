@@ -26,12 +26,15 @@ var whichCollection = brands.whichCollection;
 var whichTypedArray = brands.whichTypedArray;
 var byteLength = require('array-buffer-byte-length');
 var bytesEqual = require('./bytes');
+var hasOnlyElements = require('./only-elements');
 
 var sabByteLength = callBound('SharedArrayBuffer.prototype.byteLength', true);
 var $typedArrayLength = callBound('%TypedArray.prototype.length%', true);
 
 // below about this many elements, comparing them in a loop is faster than creating the `Buffer`s to compare natively
 var minBytesEqualLength = 64;
+// below about this many elements, listing their keys is faster than copying the view to find any other keys natively
+var minOnlyElementsLength = 64;
 
 // `-0`/`0` and `NaN`s mean that float elements can be `===` with different bytes, or the same bytes without being `===`
 var floatArrays = {
@@ -495,6 +498,44 @@ function sameKeys(ka, kb) {
   return true;
 }
 
+function keysEquiv(a, b, ka, kb, opts, path) {
+  // having the same number of owned properties (keys incorporates hasOwnProperty)
+  if (ka.length !== kb.length) { return false; }
+
+  // the same set of keys (although not necessarily the same order)
+  if (!sameKeys(ka, kb)) { return false; }
+
+  // equivalent values for every corresponding key, and ~~~possibly expensive deep test
+  for (var i = 0; i < ka.length; i++) {
+    var key = ka[i];
+    if (!internalDeepEqual(a[key], b[key], opts, path)) { return false; }
+  }
+  return true;
+}
+
+// in node < 0.12, a TypedArray's builtin properties, like `buffer` and `byteOffset`, are among its own enumerable keys
+var builtinViewKeys;
+
+function nonIndexKeys(view, which) {
+  if (hasOnlyElements && view.length >= minOnlyElementsLength && hasOnlyElements(view, which)) { return []; }
+  var keys = objectKeys(view);
+  // every element is an own enumerable key, so when there are only that many keys, there are no others
+  if ($typedArrayLength && keys.length === $typedArrayLength(view)) { return []; }
+  if (!builtinViewKeys) {
+    builtinViewKeys = {};
+    var oneElementKeys = objectKeys(new Uint8Array(1));
+    for (var k = 0; k < oneElementKeys.length; k++) {
+      builtinViewKeys[oneElementKeys[k]] = String(Number(oneElementKeys[k])) !== oneElementKeys[k];
+    }
+  }
+  var rest = [];
+  for (var i = 0; i < keys.length; i++) {
+    // a TypedArray can not have an own property with a numeric key, other than an element
+    if (String(Number(keys[i])) !== keys[i] && builtinViewKeys[keys[i]] !== true) { rest[rest.length] = keys[i]; }
+  }
+  return rest;
+}
+
 function typedArrayElementsEqual(a, b, which, strict) {
   // like node, strictly equal float arrays have the same bytes, so `-0` and `0` differ, and `NaN`s are equal when their bits are
   var strictFloats = strict && floatArrays[which] === true;
@@ -520,8 +561,8 @@ function typedArrayElementsEqual(a, b, which, strict) {
 }
 
 function objEquiv(a, b, opts, path, aTag, bTag, untagged) {
-  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 160], max-depth: [2, 5], max-lines: [2, 670], complexity: [2, 90], max-params: [2, 7] */
-  var i, key;
+  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 160], max-depth: [2, 5], max-lines: [2, 700], complexity: [2, 90], max-params: [2, 7] */
+  var i;
 
   if (typeof a !== typeof b) { return false; }
   if (a == null || b == null) { return false; }
@@ -585,7 +626,9 @@ function objEquiv(a, b, opts, path, aTag, bTag, untagged) {
       return false;
     }
     if (aWhich || bWhich) { // && would work too, because both are true or both false here
-      return a.length === b.length && typedArrayElementsEqual(a, b, aWhich, opts.strict);
+      if (a.length !== b.length || !typedArrayElementsEqual(a, b, aWhich, opts.strict)) { return false; }
+      // like node, the rest of a TypedArray's own properties are compared too
+      return keysEquiv(a, b, nonIndexKeys(a, aWhich), nonIndexKeys(b, bWhich), opts, path);
     }
   }
 
@@ -628,19 +671,7 @@ function objEquiv(a, b, opts, path, aTag, bTag, untagged) {
 
   if (typeof a !== typeof b) { return false; }
 
-  var ka = objectKeys(a);
-  var kb = objectKeys(b);
-  // having the same number of owned properties (keys incorporates hasOwnProperty)
-  if (ka.length !== kb.length) { return false; }
-
-  // the same set of keys (although not necessarily the same order)
-  if (!sameKeys(ka, kb)) { return false; }
-
-  // equivalent values for every corresponding key, and ~~~possibly expensive deep test
-  for (i = 0; i < ka.length; i++) {
-    key = ka[i];
-    if (!internalDeepEqual(a[key], b[key], opts, path)) { return false; }
-  }
+  if (!keysEquiv(a, b, objectKeys(a), objectKeys(b), opts, path)) { return false; }
 
   if (!collectionsKnown && !hasBuiltinSlots && !bothViews) {
     aCollection = whichCollection(a);

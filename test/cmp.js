@@ -2273,6 +2273,87 @@ test('TypedArray views', { skip: !hasTypedArrays }, function (t) {
     st.end();
   });
 
+  t.test('other own properties', function (st) {
+    function withProperties(view, properties) {
+      return assign(view, properties);
+    }
+    var short = [1, 2, 3];
+    var long = [];
+    for (var j = 0; j < 80; j += 1) {
+      long[long.length] = j;
+    }
+
+    forEach([short, long], function (elements) {
+      var name = elements.length + ' elements';
+      st.deepEqualTest(
+        withProperties(new Uint8Array(elements), { a: 1 }),
+        new Uint8Array(elements),
+        name + ', and an extra property on one',
+        false,
+        false
+      );
+      st.deepEqualTest(
+        withProperties(new Uint8Array(elements), { a: 1 }),
+        withProperties(new Uint8Array(elements), { a: 1 }),
+        name + ', and the same extra property on both',
+        true,
+        true
+      );
+      st.deepEqualTest(
+        withProperties(new Uint8Array(elements), { a: 1 }),
+        withProperties(new Uint8Array(elements), { a: '1' }),
+        name + ', and loosely equal extra properties',
+        true,
+        false
+      );
+      st.deepEqualTest(
+        withProperties(new Uint8Array(elements), { a: 1 }),
+        withProperties(new Uint8Array(elements), { b: 1 }),
+        name + ', and different extra properties',
+        false,
+        false
+      );
+    });
+
+    st.deepEqualTest(
+      withProperties(new Uint8Array(short), { a: 1 }),
+      withProperties(new Uint8Array([1, 2, 4]), { a: 1 }),
+      'the same extra property, and different elements',
+      false,
+      false
+    );
+
+    st.test('Buffers', { skip: !buffersAreTypedArrays }, function (s2t) {
+      s2t.deepEqualTest(
+        withProperties(safeBuffer([1, 2]), { a: 1 }),
+        safeBuffer([1, 2]),
+        'an extra property on one',
+        false,
+        false
+      );
+      s2t.deepEqualTest(safeBuffer(long), safeBuffer(long), long.length + ' elements, and no extra properties', true, true);
+      s2t.deepEqualTest(
+        withProperties(safeBuffer(long), { a: 1 }),
+        safeBuffer(long),
+        long.length + ' elements, and an extra property on one',
+        false,
+        false
+      );
+
+      s2t.end();
+    });
+
+    st.test('non-enumerable', { skip: !Object.defineProperty }, function (s2t) {
+      var hidden = new Uint8Array(short);
+      Object.defineProperty(hidden, 'a', { enumerable: false, value: 1 });
+      s2t.deepEqualTest(hidden, new Uint8Array(short), 'a non-enumerable extra property on one', true, true);
+
+      s2t.end();
+    });
+
+    st.end();
+  });
+
   t.test('long enough to compare bytes', function (st) {
     var length = 80;
     function filled(TA, offset) {
