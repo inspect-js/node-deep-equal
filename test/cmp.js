@@ -2250,6 +2250,29 @@ test('TypedArray views', { skip: !hasTypedArrays }, function (t) {
     st.end();
   });
 
+  t.test('floats', function (st) {
+    var Float32 = global.Float32Array;
+    st.deepEqualTest(new Float32([-0, 1]), new Float32([0, 1]), '`-0` and `0`', true, false);
+    st.deepEqualTest(new Float32([1, NaN]), new Float32([1, NaN]), '`NaN`s', false, true);
+    st.deepEqualTest(new Float32([NaN, 1]), new Float32([NaN, 2]), '`NaN`s, then different elements', false, false);
+    st.deepEqualTest(new Float32([NaN, -0]), new Float32([NaN, 0]), '`NaN`s, then `-0` and `0`', false, false);
+    st.deepEqualTest(new Float32([NaN]), new Float32([1]), '`NaN` and a number', false, false);
+
+    var lengthGetter = Object.getPrototypeOf && Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'length');
+    // without both, only elements can be compared, and every `NaN` element is the same
+    var canCompareBytes = !!require('../bytes') && !!lengthGetter; // eslint-disable-line global-require
+    st.test('`NaN`s with different bits', { skip: !canCompareBytes }, function (s2t) {
+      var quietNaN = new Float32(new global.Uint32Array([0x7FC00000]).buffer);
+      var otherNaN = new Float32(new global.Uint32Array([0x7FC00001]).buffer);
+      s2t.ok(isNaN(otherNaN[0]), 'the other bits are a `NaN` too');
+      s2t.deepEqualTest(quietNaN, otherNaN, '`NaN`s with different bits', false, false);
+
+      s2t.end();
+    });
+
+    st.end();
+  });
+
   t.test('long enough to compare bytes', function (st) {
     var length = 80;
     function filled(TA, offset) {
@@ -2288,6 +2311,15 @@ test('TypedArray views', { skip: !hasTypedArrays }, function (t) {
 
     st.deepEqualTest(filled(global.Float64Array), filled(global.Float64Array), 'equal float arrays', true, true);
     st.deepEqualTest(filled(global.Float64Array), filled(global.Float64Array, 0.5), 'different float arrays', false, false);
+
+    var negativeZero = filled(global.Float64Array);
+    negativeZero[0] = -0;
+    st.deepEqualTest(negativeZero, filled(global.Float64Array), 'float arrays differing in `-0` and `0`', true, false);
+    var nanA = filled(global.Float64Array);
+    var nanB = filled(global.Float64Array);
+    nanA[length - 1] = NaN;
+    nanB[length - 1] = NaN;
+    st.deepEqualTest(nanA, nanB, 'float arrays with `NaN` in the same place', false, true);
 
     st.test('with a shadowed `length`', { skip: !Object.defineProperty }, function (s2t) {
       var shadowedA = filled(Uint8Array);

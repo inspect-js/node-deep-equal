@@ -40,6 +40,14 @@ var floatArrays = {
   Float64Array: true
 };
 
+// only when `length` is each view's own, since a shadowed or [[Prototype]]-swapped one decides which elements are compared
+function canCompareBytes(a, b) {
+  return !!bytesEqual
+    && !!$typedArrayLength
+    && a.length === $typedArrayLength(a)
+    && b.length === $typedArrayLength(b);
+}
+
 var $getTime = callBound('Date.prototype.getTime');
 var gPO = Object.getPrototypeOf;
 var $objToString = callBound('Object.prototype.toString');
@@ -487,8 +495,32 @@ function sameKeys(ka, kb) {
   return true;
 }
 
+function typedArrayElementsEqual(a, b, which, strict) {
+  // like node, strictly equal float arrays have the same bytes, so `-0` and `0` differ, and `NaN`s are equal when their bits are
+  var strictFloats = strict && floatArrays[which] === true;
+  // short arrays include empty ones, and so those with a detached buffer, which `Buffer.from` throws on
+  if (
+    a.length >= minBytesEqualLength
+    && (strictFloats || floatArrays[which] !== true)
+    && canCompareBytes(a, b)
+  ) {
+    return bytesEqual(a, b);
+  }
+  var sawNaNs = false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      if (!strictFloats || a[i] === a[i] || b[i] === b[i]) { return false; }
+      sawNaNs = true;
+    } else if (strictFloats && a[i] === 0 && 1 / a[i] !== 1 / b[i]) {
+      return false;
+    }
+  }
+  // two `NaN`s can have different bits; without a way to compare bytes, they are equal, like `Object.is`
+  return !sawNaNs || !canCompareBytes(a, b) || bytesEqual(a, b);
+}
+
 function objEquiv(a, b, opts, path, aTag, bTag, untagged) {
-  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 160], max-depth: [2, 5], max-lines: [2, 650], complexity: [2, 90], max-params: [2, 7] */
+  /* eslint max-statements: [2, 125], max-lines-per-function: [2, 160], max-depth: [2, 5], max-lines: [2, 670], complexity: [2, 90], max-params: [2, 7] */
   var i, key;
 
   if (typeof a !== typeof b) { return false; }
@@ -553,25 +585,7 @@ function objEquiv(a, b, opts, path, aTag, bTag, untagged) {
       return false;
     }
     if (aWhich || bWhich) { // && would work too, because both are true or both false here
-      if (a.length !== b.length) { return false; }
-      /*
-       * a shadowed or [[Prototype]]-swapped `length` decides which elements are compared, so only then is the loop needed;
-       * short arrays include empty ones, and so those with a detached buffer, which `Buffer.from` throws on
-       */
-      if (
-        bytesEqual
-        && $typedArrayLength
-        && a.length >= minBytesEqualLength
-        && floatArrays[aWhich] !== true
-        && a.length === $typedArrayLength(a)
-        && b.length === $typedArrayLength(b)
-      ) {
-        return bytesEqual(a, b);
-      }
-      for (i = 0; i < a.length; i++) {
-        if (a[i] !== b[i]) { return false; }
-      }
-      return true;
+      return a.length === b.length && typedArrayElementsEqual(a, b, aWhich, opts.strict);
     }
   }
 
